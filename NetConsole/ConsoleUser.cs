@@ -40,8 +40,9 @@ namespace NetConsole
         public ConsoleUser()
         {
             User.One = this;
-            Console.BufferHeight = Int16.MaxValue-1;
-            Console.BufferWidth = Math.Max(Console.WindowWidth,300);
+            ConsoleTool.EnableVTProcessing();
+            try { Console.BufferHeight = Int16.MaxValue - 1; } catch { }
+            try { Console.BufferWidth = Math.Max(Console.WindowWidth, 300); } catch { }
             Clear();
             InitalizeProgressor();
         }
@@ -147,15 +148,12 @@ namespace NetConsole
                             ProgressManager.TryRemove(t, out status);
                         }
                     }
-                    saveCursor();
-                    string progress = buffer.PadRight(Math.Max(BufferWith - buffer.Length,0));
-                    lock (this)
+                    lock (LockedObj)
                     {
-                        int maxTop = Math.Max(Console.BufferHeight - 1, 0);
-                        int safeTop = Math.Min(Math.Max(Messageline + 1, 0), maxTop);
-                        Console.SetCursorPosition(PromptLeft + IndicatorTop, safeTop);
-                        Console.Write(progress, null);
-                        restoreCursor();
+                        // \r = về col 0 dòng hiện tại (ghi đè progress cũ tại chỗ)
+                        // \x1B[K = xóa từ cursor đến cuối dòng (xóa ký tự thừa của lần trước)
+                        // KHÔNG PadRight → không wrap trong terminal hẹp (VS Code 2026)
+                        Console.Write("\r" + buffer + "\x1B[K");
                     }
                 }
                 Thread.Sleep(2000);
@@ -185,18 +183,8 @@ namespace NetConsole
             lock (LockedObj)
             {
                 const string Cmd = "Type command:";
-                EraseLine(Messageline + 1);
-            
-                // ensure the cursor top is within the console buffer bounds
-                int maxTop = Math.Max(Console.BufferHeight - 1, 0);
-                int safeTop = Math.Min(Math.Max(Messageline + 1, 0), maxTop);
-                Console.SetCursorPosition(PromptLeft, safeTop);
-
-                Console.Write(Cmd.PadRight(Math.Max(BufferWith - Cmd.Length,0)));
-
-                // position caret after the prompt text, also clamped
-                safeTop = Math.Min(Math.Max(Messageline + 1, 0), Math.Max(Console.BufferHeight - 1, 0));
-                Console.SetCursorPosition(PromptLeft + 13, safeTop);
+                // Xóa dòng hiện tại (có thể chứa progress) rồi in prompt
+                Console.Write("\r\x1B[2K" + Cmd + " ");
             }
         }
         private readonly object ConsoleLock = new object();
@@ -236,23 +224,16 @@ namespace NetConsole
             if (lockWritingMessage)
                 return;
             string[] lineStrings = strMessage.Split(new char[] { '\n' });
-            Console.CursorLeft = 0;
-            string Buffer = null;
             lock (LockedObj)
             {
+                // Xóa dòng hiện tại (có thể đang chứa progress) trước khi in message
+                Console.Write("\r\x1B[2K");
                 foreach (string s in lineStrings)
                 {
-                    int currentLine = Interlocked.Increment(ref Messageline);
-                    int maxTop = Math.Max(Console.BufferHeight - 1, 0);
-                    int safeLine = Math.Min(Math.Max(currentLine, 0), maxTop);
-                    Console.SetCursorPosition(PromptLeft, safeLine);
-                    Buffer = s;
-                    Console.Write(Buffer.PadRight(Math.Max(BufferWith - Buffer.Length, 0)));
-                    
-                    
+                    Interlocked.Increment(ref Messageline);
+                    Console.WriteLine(s);
                 }
             }
-            GoToPrompt();
         }
         int BufferWith
         {
@@ -263,30 +244,22 @@ namespace NetConsole
         }
         public void MessageToUserColor(string strMessage, ConsoleColor ForegroundColor, ConsoleColor BackgroundColor)
         {
-
-            Console.ForegroundColor=ForegroundColor;
-            Console.BackgroundColor=BackgroundColor;
             if (lockWritingMessage)
                 return;
+            Console.ForegroundColor = ForegroundColor;
+            Console.BackgroundColor = BackgroundColor;
             string[] lineStrings = strMessage.Split(new char[] { '\n' });
-            Console.CursorLeft = 0;
-            string Buffer = null;
             lock (LockedObj)
             {
+                // Xóa dòng hiện tại (có thể đang chứa progress) trước khi in message
+                Console.Write("\r\x1B[2K");
                 foreach (string s in lineStrings)
                 {
-                    int currentLine = Interlocked.Increment(ref Messageline);
-                    int maxTop = Math.Max(Console.BufferHeight - 1, 0);
-                    int safeLine = Math.Min(Math.Max(currentLine, 0), maxTop);
-                    Console.SetCursorPosition(PromptLeft, safeLine);
-                    Buffer = s;
-                    Console.Write(Buffer.PadRight(Math.Max(BufferWith - Buffer.Length, 0))); 
-
-
+                    Interlocked.Increment(ref Messageline);
+                    Console.WriteLine(s);
                 }
             }
             Console.ResetColor();
-            
         }
         public override void SendCalculationResult(string Result)
         {
